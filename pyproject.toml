@@ -1,0 +1,29 @@
+[project]
+name = "veitur-api"
+version = "0.1.0"
+description = "Client and CLI for Veitur's meter data API (api.veitur.is)"
+readme = "README.md"
+authors = [
+    { name = "gummiatla", email = "gudm.atlason@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.28",
+    "openpyxl>=3.1",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+veitur = "veitur_api.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
