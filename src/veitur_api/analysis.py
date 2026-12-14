@@ -7,6 +7,7 @@ each reading's usage evenly over its days (an estimate, not metered per month).
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Any
 
@@ -14,6 +15,64 @@ import numpy as np
 import pandas as pd
 
 from veitur_api.export import reading_rows
+
+# meterType codes seen in /info. Meaning and units are INFERRED, not confirmed by Veitur.
+METER_TYPES: dict[str, tuple[str, str]] = {
+    "R": ("Electricity", "kWh"),
+    "H": ("Hot water", "m³"),
+    "K": ("Cold water", "m³"),
+}
+
+_IS = "A-Za-zÁÉÍÓÚÝÞÆÖÐáéíóúýþæöð"
+# "Borgartún 12-14 1.H austur" -> "Borgartún 12-14"; "Hlíðasmári 6, Rými T" -> "Hlíðasmári 6"
+_BUILDING = re.compile(rf"^\s*([^\d,]+?)\s+(\d+[{_IS}]?(?:\s*-\s*\d+[{_IS}]?)?)(?!\d)")
+
+
+def type_name(code: str | None) -> str:
+    return METER_TYPES.get(code or "", (code or "Unknown", ""))[0]
+
+
+def type_unit(code: str | None) -> str:
+    return METER_TYPES.get(code or "", ("", ""))[1]
+
+
+def building_of(remark: str | None) -> str:
+    """Street address at the start of meterPlacementRemarks, used to group meters."""
+    if not remark or not remark.strip():
+        return "(no address)"
+    m = _BUILDING.match(remark)
+    if not m:
+        return remark.strip()
+    return f"{m.group(1).strip()} {re.sub(r'\s+', '', m.group(2))}"
+
+
+def meter_catalogue(meters: list[dict[str, Any]]) -> pd.DataFrame:
+    """One row per (account, permanentNumber), from /info rows tagged with 'account'.
+
+    /info can list a meter several times (several usage periods). The row with the
+    latest startOfUsage supplies the remark; the meter is active if any period is open.
+    """
+    cols = ["account", "permanentNumber", "meterType", "type_name", "unit",
+            "meterPlacementRemarks", "building", "startOfUsage", "endOfUsage", "active"]
+    if not meters:
+        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame(meters)
+    for c in ("account", "meterType", "meterPlacementRemarks", "startOfUsage", "endOfUsage"):
+        if c not in df:
+            df[c] = None
+    df["permanentNumber"] = df["permanentNumber"].astype(str)
+    df["open"] = df["endOfUsage"].isna() | (df["endOfUsage"] == "")
+    df = df.sort_values("startOfUsage", na_position="first")
+    g = df.groupby(["account", "permanentNumber"], sort=False)
+    out = g.last()[["meterType", "meterPlacementRemarks"]]
+    out["startOfUsage"] = g["startOfUsage"].min()
+    out["active"] = g["open"].any()
+    out["endOfUsage"] = g["endOfUsage"].max().where(~out["active"], None)
+    out = out.reset_index()
+    out["type_name"] = out["meterType"].map(type_name)
+    out["unit"] = out["meterType"].map(type_unit)
+    out["building"] = out["meterPlacementRemarks"].map(building_of)
+    return out[cols].sort_values(["building", "meterType", "meterPlacementRemarks"]).reset_index(drop=True)
 
 
 def readings_frame(history: dict[str, Any]) -> pd.DataFrame:
@@ -43,7 +102,7 @@ def daily_usage(df: pd.DataFrame) -> pd.Series:
     """
     valid = df[(df["readingDays"] > 0) & df["usage"].notna()]
     if valid.empty:
-        return pd.Series(dtype=float)
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
     n = valid["readingDays"].astype(int).to_numpy()
     starts = valid["period_start"].to_numpy().repeat(n)
     offsets = np.concatenate([np.arange(k) for k in n])

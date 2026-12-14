@@ -12,6 +12,7 @@ from typing import Any, Iterable
 SENSITIVE_FIELDS = {"customerSSN"}
 
 METER_COLUMNS = [
+    "account",
     "permanentNumber",
     "globalNumber",
     "meterNumber",
@@ -23,6 +24,7 @@ METER_COLUMNS = [
 ]
 
 READING_COLUMNS = [
+    "account",
     "permanentNumber",
     "globalNumber",
     "meterPlacementRemarks",
@@ -99,6 +101,14 @@ def write_csv(
             writer.writerow({c: _csv_value(row.get(c), decimal) for c in cols})
 
 
+def _xlsx_value(value: Any) -> Any:
+    if hasattr(value, "item"):  # numpy scalar -> plain Python
+        value = value.item()
+    if isinstance(value, float) and value != value:  # NaN
+        return None
+    return value
+
+
 def write_xlsx(path: Path, sheets: dict[str, tuple[list[dict[str, Any]], list[str]]]) -> None:
     """Write one workbook with a sheet per entry: name -> (rows, preferred columns)."""
     from openpyxl import Workbook
@@ -110,7 +120,7 @@ def write_xlsx(path: Path, sheets: dict[str, tuple[list[dict[str, Any]], list[st
         cols = _columns(rows, preferred)
         ws.append(cols)
         for row in rows:
-            ws.append([row.get(c) for c in cols])
+            ws.append([_xlsx_value(row.get(c)) for c in cols])
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = ws.dimensions
         for i, col in enumerate(cols, start=1):

@@ -74,7 +74,10 @@ This file is a handoff from an earlier troubleshooting session. Everything under
   `VEITUR_KEY`, 30 s default timeout, 150 s for usage-series, typed errors.
 - `src/veitur_api/export.py` — flattens responses to rows, strips `customerSSN`, writes
   CSV (default `;` + decimal comma + UTF-8 BOM for Icelandic Excel) and `.xlsx`.
-- `src/veitur_api/cli.py` — `veitur meters | readings | export | usage | dashboard`.
+- `src/veitur_api/accounts.py` — several API keys (one per entity/kennitala):
+  `VEITUR_KEY_<ID>` + optional `VEITUR_NAME_<ID>` in `.env`; plain `VEITUR_KEY` = "Default".
+- `src/veitur_api/cli.py` — `veitur accounts | meters | readings | export | usage | dashboard`,
+  `-a/--account` to limit to one entity; exports have an `account` column.
 - `src/veitur_api/analysis.py` — pandas: readings → daily usage (each reading spread over
   the `readingDays` days before `readingDate`) → monthly totals / period stats.
 - `src/veitur_api/dashboard.py` — Streamlit 1.68 + Altair. Falls back to `demo.py`
@@ -88,6 +91,17 @@ This file is a handoff from an earlier troubleshooting session. Everything under
 ## Environment notes
 - User is on Windows; default shell is Windows PowerShell 5.1 (`Read-Host -MaskInput`
   doesn't exist there; use `-AsSecureString`).
+
+## Observed in real data (2026-12-14, first key)
+- ~181 /info rows, 174 unique meters, ~112 active, ~39 buildings. Real users manage a
+  commercial property portfolio, so UI is entity → building → meter.
+- `/info` rows have NO `meterNumber` (spec lists it). meterType codes R/H/K — inferred
+  R=electricity (kWh), H=hot water (m³), K=cold water (m³); not confirmed by Veitur.
+- `meterPlacementRemarks` starts with the street address → `analysis.building_of()`.
+- A meter can appear several times in /info (several usage periods) → `meter_catalogue()`.
+- ~56 of 141 meters had a swap (readingType E) in 3 years (smart-meter rollout?).
+- ~10 of 35 sampled active meters have zero readings in 2 years — maybe smart meters only
+  in usage-series (unconfirmed). Some meters have `multiplier` 40; we use API `usage` as-is.
 
 ## Decisions made
 - Python + uv; output to CSV/Excel first (no database yet).

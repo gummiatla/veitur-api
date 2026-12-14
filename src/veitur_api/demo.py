@@ -7,36 +7,43 @@ import random
 from datetime import date, datetime, timedelta
 from typing import Any
 
-DEMO_METERS = [
-    {"permanentNumber": "900001", "globalNumber": "DEMO-HW", "meterNumber": "HW-1001",
-     "meterPlacementRemarks": "Kjallari (demo)", "meterCompany": "Demo",
-     "meterType": "Heitt vatn", "base": 1.6, "season": 0.55},
-    {"permanentNumber": "900002", "globalNumber": "DEMO-EL", "meterNumber": "EL-2001",
-     "meterPlacementRemarks": "Anddyri (demo)", "meterCompany": "Demo",
-     "meterType": "Rafmagn", "base": 9.0, "season": 0.25},
+from veitur_api.accounts import Account
+
+DEMO_ACCOUNTS = [Account("demo_a", "Demo félag A", "-"), Account("demo_b", "Demo félag B", "-")]
+
+# meterType codes as in the real API: R electricity, H hot water, K cold water.
+_METERS = [
+    ("demo_a", "900001", "H", "Demogata 1", 1.6, 0.55),
+    ("demo_a", "900002", "R", "Demogata 1, 1.hæð", 40.0, 0.25),
+    ("demo_a", "900003", "R", "Demogata 1, 2.hæð", 28.0, 0.25),
+    ("demo_a", "900004", "K", "Demogata 1", 0.9, 0.10),
+    ("demo_a", "900005", "H", "Prufustræti 12-14", 3.1, 0.6),
+    ("demo_a", "900006", "R", "Prufustræti 12-14 Rými 101", 65.0, 0.2),
+    ("demo_b", "900101", "H", "Sýnishöfði 5", 2.2, 0.5),
+    ("demo_b", "900102", "R", "Sýnishöfði 5, vestur", 52.0, 0.3),
 ]
 
 _START = date(2022, 1, 3)
 
 
-def meter_info(date_from: date, date_to: date) -> list[dict[str, Any]]:
-    keys = ("permanentNumber", "globalNumber", "meterNumber", "meterPlacementRemarks",
-            "meterCompany", "meterType")
-    return [{**{k: m[k] for k in keys}, "startOfUsage": f"{_START}T00:00:00", "endOfUsage": None}
-            for m in DEMO_METERS]
+def meter_info(account_id: str, date_from: date, date_to: date) -> list[dict[str, Any]]:
+    return [{"permanentNumber": perm, "globalNumber": f"DEMO-{perm}", "meterPlacementRemarks": f"{remark} (demo)",
+             "meterCompany": "Veitur", "meterType": mtype,
+             "startOfUsage": f"{_START}T00:00:00", "endOfUsage": None}
+            for acc, perm, mtype, remark, *_ in _METERS if acc == account_id]
 
 
 def reading_history(permanent_number: str, date_from: date, date_to: date) -> dict[str, Any]:
-    m = next(x for x in DEMO_METERS if x["permanentNumber"] == str(permanent_number))
-    rng = random.Random(permanent_number)
+    _, perm, _, remark, base, season = next(m for m in _METERS if m[1] == str(permanent_number))
+    rng = random.Random(perm)
     readings: list[dict[str, Any]] = []
-    day, value, meter_no, swapped = _START, 0.0, m["meterNumber"], False
+    day, value, meter_no, swapped = _START, 0.0, f"M{perm}", False
     while day <= date.today():
         step = rng.choice([28, 30, 31, 32, 35, 61])
         nxt = day + timedelta(days=step)
         # Daily usage peaks in January, low in July.
         usage = sum(
-            m["base"] * (1 + m["season"] * math.cos(2 * math.pi * ((day + timedelta(d)).timetuple().tm_yday - 15) / 365))
+            base * (1 + season * math.cos(2 * math.pi * ((day + timedelta(d)).timetuple().tm_yday - 15) / 365))
             * rng.uniform(0.85, 1.15)
             for d in range(step)
         )
@@ -47,7 +54,7 @@ def reading_history(permanent_number: str, date_from: date, date_to: date) -> di
             "usage": round(usage, 2), "meterNumber": meter_no,
         })
         day = nxt
-        if not swapped and day >= date(2024, 5, 1):
+        if perm == "900001" and not swapped and day >= date(2024, 5, 1):
             swapped, value, meter_no = True, 0.0, meter_no + "-B"
             readings.append({
                 "readingDate": f"{day}T00:00:00", "readingValue": 0, "readingDays": 0,
@@ -60,8 +67,8 @@ def reading_history(permanent_number: str, date_from: date, date_to: date) -> di
     for i, r in enumerate(readings, start=1):
         r["readingEntryNo"] = i
     return {
-        "permanentNumber": m["permanentNumber"], "globalNumber": m["globalNumber"],
-        "meterPlacementRemarks": m["meterPlacementRemarks"],
+        "permanentNumber": perm, "globalNumber": f"DEMO-{perm}",
+        "meterPlacementRemarks": f"{remark} (demo)",
         "totalUsage": round(sum(r["usage"] for r in readings), 2),
         "meterReading": readings,
     }

@@ -108,8 +108,22 @@ def test_cli_export_writes_xlsx(tmp_path, monkeypatch):
         real_init(self, "k", transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(VeiturClient, "__init__", fake_init)
+    monkeypatch.setattr(cli, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.delenv("VEITUR_KEY", raising=False)
+    monkeypatch.setenv("VEITUR_KEY_ONE", "k1")
+    monkeypatch.setenv("VEITUR_KEY_TWO", "k2")
+    monkeypatch.setenv("VEITUR_NAME_TWO", "Félag Tvö")
     rc = cli.main(["export", "--from", "2025-01-01", "--to", "2025-12-31",
                    "--out", str(tmp_path), "--format", "both"])
     assert rc == 0
     assert (tmp_path / "veitur_2025-01-01_2025-12-31.xlsx").exists()
-    assert (tmp_path / "veitur_2025-01-01_2025-12-31_readings.csv").exists()
+    text = (tmp_path / "veitur_2025-01-01_2025-12-31_readings.csv").read_text(encoding="utf-8-sig")
+    assert text.splitlines()[0].startswith("account;")
+    assert "Félag Tvö;183659" in text and "One;183659" in text
+    assert "0101012345" not in text
+
+    # --account limits to one entity
+    rc = cli.main(["export", "-a", "two", "--from", "2025-01-01", "--to", "2025-12-31",
+                   "--out", str(tmp_path / "b"), "--format", "csv"])
+    text = (tmp_path / "b" / "veitur_2025-01-01_2025-12-31_readings.csv").read_text(encoding="utf-8-sig")
+    assert rc == 0 and "One;" not in text

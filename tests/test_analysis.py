@@ -49,21 +49,39 @@ def test_monthly_and_stats():
 
 
 def test_empty_history():
+    # Real case: an active meter with no readings yet in the period.
     df = readings_frame({"meterReading": []})
-    assert daily_usage(df).empty
+    daily = daily_usage(df)
+    assert daily.empty
+    assert monthly_usage(daily, date(2025, 1, 1), date(2025, 12, 31)).empty
+    assert period_stats(daily, date(2025, 1, 1), date(2025, 12, 31))["total"] is None
+    in_period = df[(df["readingDate"] >= "2025-01-01")]
+    assert in_period.empty
 
 
 def test_dashboard_runs_in_demo_mode(monkeypatch):
     from streamlit.testing.v1 import AppTest
 
-    monkeypatch.setenv("VEITUR_KEY", "")
+    import dotenv
+
+    # Keep the user's real .env out of the test.
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    for var in [v for v in __import__("os").environ if v.startswith("VEITUR_")]:
+        monkeypatch.delenv(var)
     app = Path(__file__).parents[1] / "src" / "veitur_api" / "dashboard.py"
     at = AppTest.from_file(str(app), default_timeout=60).run()
     assert not at.exception, at.exception
     assert len(at.metric) == 4
     assert "DEMO DATA" in at.caption[0].value
 
-    # Switch to the second demo meter and a 3-year period.
-    at.selectbox[0].select_index(1).run()
+    entity, building, meter = at.selectbox[0], at.selectbox[1], at.selectbox[2]
+    assert entity.options[0] == "All entities" and len(entity.options) == 3
+    assert len(building.options) == 3  # Demogata 1, Prufustræti 12-14, Sýnishöfði 5
+
+    # Second entity, 3-year period, electricity only.
+    entity.select_index(2).run()
     at.segmented_control[0].set_value("3 years").run()
+    at.segmented_control[1].set_value(["R"]).run()
     assert not at.exception, at.exception
+    assert len(at.selectbox[1].options) == 1
+    assert "kWh" in at.metric[0].value

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import os
 from datetime import date, timedelta
 
 import altair as alt
@@ -12,11 +11,21 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from veitur_api import demo
-from veitur_api.analysis import daily_usage, monthly_usage, period_stats, readings_frame
+from veitur_api.accounts import load_accounts
+from veitur_api.analysis import (
+    METER_TYPES,
+    daily_usage,
+    meter_catalogue,
+    monthly_usage,
+    period_stats,
+    readings_frame,
+    type_name,
+)
 from veitur_api.client import VeiturAPIError, VeiturClient
 from veitur_api.export import METER_COLUMNS, READING_COLUMNS, meter_rows, reading_rows, write_xlsx
 
-load_dotenv()
+# override=True: keys added to .env show up on a page reload, without a restart.
+load_dotenv(override=True)
 
 st.set_page_config(page_title="Veitur meter data", page_icon=":material/bolt:", layout="wide")
 
@@ -28,26 +37,35 @@ BASELINE = "#474747" if DARK else "#c2c2c2"
 SURFACE = "#191919" if DARK else "#ffffff"  # matches .streamlit/config.toml
 TIME_AXIS = alt.Axis(format="%b %y", labelAngle=0, tickCount="month", labelOverlap="greedy")
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+ALL = "All entities"
 
 
 # ---------------------------------------------------------------- data access
-HAS_KEY = bool(os.environ.get("VEITUR_KEY", "").strip())
+ACCOUNTS = load_accounts()
+
+
+def _key(account_id: str) -> str:
+    # Looked up inside the cached functions so the key never becomes a cache argument.
+    for a in load_accounts():
+        if a.id == account_id:
+            return a.key
+    raise VeiturAPIError(0, f"no API key configured for '{account_id}'")
 
 
 @st.cache_data(ttl=3600, show_spinner="Fetching meters from Veitur...")
-def load_meters(date_from: date, date_to: date, use_demo: bool) -> list[dict]:
+def load_meters(account_id: str, date_from: date, date_to: date, use_demo: bool) -> list[dict]:
     if use_demo:
-        return meter_rows(demo.meter_info(date_from, date_to))
-    with VeiturClient() as c:
+        return meter_rows(demo.meter_info(account_id, date_from, date_to))
+    with VeiturClient(_key(account_id)) as c:
         return meter_rows(c.meter_info(date_from, date_to))
 
 
 @st.cache_data(ttl=3600, show_spinner="Fetching reading history...")
-def load_history(perm: str, date_from: date, date_to: date, use_demo: bool) -> dict:
+def load_history(account_id: str, perm: str, date_from: date, date_to: date, use_demo: bool) -> dict:
     if use_demo:
         h = demo.reading_history(perm, date_from, date_to)
     else:
-        with VeiturClient() as c:
+        with VeiturClient(_key(account_id)) as c:
             h = c.reading_history(perm, date_from, date_to)
     h.pop("customerSSN", None)
     return h
@@ -63,12 +81,14 @@ def fmt(x: float | None, digits: int = 1) -> str:
 # ---------------------------------------------------------------- sidebar
 with st.sidebar:
     st.header("Veitur")
-    if HAS_KEY:
+    if ACCOUNTS:
         use_demo = st.toggle("Demo data", value=False, help="Show made-up data instead of your own")
     else:
         use_demo = True
-        st.info("No API key found, so made-up demo data is shown. "
-                "Add `VEITUR_KEY` to the `.env` file and restart to see your own meters.")
+        st.info("No API key found, so made-up demo data is shown. Add `VEITUR_KEY_<NAME>=...` "
+                "lines to the `.env` file and reload this page to see your own meters.")
+    accounts = demo.DEMO_ACCOUNTS if use_demo else ACCOUNTS
+    account_id = {a.name: a.id for a in accounts}
 
     today = date.today()
     preset = st.segmented_control(
@@ -83,32 +103,69 @@ with st.sidebar:
         years = {"12 months": 1, "2 years": 2, "3 years": 3}[preset]
         date_from, date_to = today.replace(year=today.year - years), today
 
-    try:
-        meters = load_meters(date_from, date_to, use_demo)
-    except VeiturAPIError as e:
-        st.error(f"Could not fetch meters: {e}")
-        st.stop()
+    entity = ALL
+    if len(accounts) > 1:
+        entity = st.selectbox("Entity", [ALL] + [a.name for a in accounts])
+    wanted = accounts if entity == ALL else [a for a in accounts if a.name == entity]
 
-    if not meters:
+    rows: list[dict] = []
+    for acc in wanted:
+        try:
+            rows += [{**m, "account": acc.name} for m in load_meters(acc.id, date_from, date_to, use_demo)]
+        except VeiturAPIError as e:
+            st.warning(f"{acc.name}: could not fetch meters ({e})")
+    cat = meter_catalogue(rows)
+    if cat.empty:
         st.warning("No meters found for this period.")
         st.stop()
 
-    def meter_label(m: dict) -> str:
-        parts = [m.get("meterType"), m.get("meterPlacementRemarks")]
-        return f"{m.get('permanentNumber')} · " + " · ".join(p for p in parts if p)
+    present = [t for t in METER_TYPES if t in set(cat["meterType"])]
+    present += sorted(set(cat["meterType"].dropna()) - set(present))
+    picked_types = st.segmented_control("Type", present, selection_mode="multi", default=present,
+                                        format_func=type_name)
+    if picked_types:
+        cat = cat[cat["meterType"].isin(picked_types)]
 
-    meter = st.selectbox("Meter", meters, format_func=meter_label)
+    if not st.toggle("Include ended meters", value=False):
+        cat = cat[cat["active"]]
+    if cat.empty:
+        st.info("No meters match these filters.")
+        st.stop()
+
+    counts = cat.groupby("building").size()
+    building = st.selectbox(f"Building ({len(counts)})", counts.index,
+                            format_func=lambda b: f"{b}  ·  {counts[b]} meter{'s' if counts[b] != 1 else ''}")
+    if building not in counts.index:  # stale selection after a filter change
+        building = counts.index[0]
+    in_building = cat[cat["building"] == building]
+
+    def meter_label(i: int) -> str:
+        if i not in in_building.index:  # Streamlit may format a stale value from the last run
+            return str(i)
+        m = in_building.loc[i]
+        parts = [type_name(m["meterType"]), m["meterPlacementRemarks"], m["permanentNumber"]]
+        if entity == ALL and len(accounts) > 1:
+            parts.append(m["account"])
+        return " · ".join(str(p) for p in parts if p) + ("" if m["active"] else "  (ended)")
+
+    # Keyed per building so a meter picked in one building never carries over to another.
+    picked = st.selectbox(f"Meter ({len(in_building)})", list(in_building.index),
+                          format_func=meter_label, key=f"meter::{entity}::{building}")
+    meter = in_building.loc[picked if picked in in_building.index else in_building.index[0]]
 
     if st.button("Refresh data", icon=":material/refresh:", width="stretch"):
         st.cache_data.clear()
         st.rerun()
 
 perm = str(meter["permanentNumber"])
+unit = meter["unit"] or ""
+USAGE = f"Usage ({unit})" if unit else "Usage"
+PER_DAY = f"{unit} per day" if unit else "Usage per day"
 
 # Fetch one extra year so the KPIs can compare with the same period last year.
 fetch_from = date_from.replace(year=date_from.year - 1)
 try:
-    history = load_history(perm, fetch_from, date_to, use_demo)
+    history = load_history(account_id[meter["account"]], perm, fetch_from, date_to, use_demo)
 except VeiturAPIError as e:
     st.error(f"Could not fetch reading history for meter {perm}: {e}")
     st.stop()
@@ -119,11 +176,13 @@ in_period = df[(df["readingDate"] >= pd.Timestamp(date_from)) & (df["readingDate
 monthly = monthly_usage(daily, date_from, date_to)
 
 # ---------------------------------------------------------------- header + KPIs
-title = meter.get("meterType") or "Meter"
-st.title(f"{title} – {perm}")
+st.title(f"{type_name(meter['meterType'])} – {meter['meterPlacementRemarks'] or perm}")
 st.caption(" · ".join(str(x) for x in [
-    meter.get("meterPlacementRemarks"), f"Meter no. {meter.get('meterNumber')}",
-    f"{date_from} to {date_to}", "DEMO DATA" if use_demo else None] if x))
+    meter["account"] if len(accounts) > 1 else None, f"Meter {perm}",
+    None if meter["active"] else f"ended {str(meter['endOfUsage'])[:10]}",
+    f"{date_from} to {date_to}",
+    "unit inferred from meter type" if unit else None,
+    "DEMO DATA" if use_demo else None] if x))
 
 now = period_stats(daily, date_from, date_to)
 prev = period_stats(daily, date_from.replace(year=date_from.year - 1),
@@ -134,11 +193,12 @@ if now["per_day"] and prev["per_day"]:
 
 last = in_period.dropna(subset=["readingValue"]).iloc[-1] if not in_period.empty else None
 swaps = int(in_period["is_swap"].sum()) if not in_period.empty else 0
+u = f" {unit}" if unit else ""
 
 k1, k2, k3, k4 = st.columns(4)
-k1.metric("Usage in period", fmt(now["total"]), border=True,
+k1.metric("Usage in period", fmt(now["total"]) + (u if now["total"] is not None else ""), border=True,
           help="Estimated from readings; partial reading periods at the edges are pro-rated.")
-k2.metric("Average per day", fmt(now["per_day"], 2), border=True,
+k2.metric("Average per day", fmt(now["per_day"], 2) + (u if now["per_day"] is not None else ""), border=True,
           delta=f"{delta:+.1f}% vs year before".replace(".", ",") if delta is not None else None,
           delta_color="inverse")
 k3.metric("Latest reading", fmt(last["readingValue"] if last is not None else None), border=True,
@@ -168,7 +228,7 @@ with tab_month:
     ).encode(
         x=alt.X("label:O", sort=None, title=None,
                 axis=alt.Axis(labelAngle=0, labelOverlap="parity", ticks=False)),
-        y=alt.Y("usage:Q", title="Usage"),
+        y=alt.Y("usage:Q", title=USAGE),
         opacity=alt.condition("datum.partial", alt.value(0.4), alt.value(1)),
         tooltip=[alt.Tooltip("month:T", title="Month", format="%B %Y"),
                  alt.Tooltip("usage:Q", title="Usage", format=",.1f"),
@@ -191,7 +251,7 @@ with tab_yoy:
             opacity=alt.condition("datum.partial", alt.value(0.4), alt.value(1)),
             x=alt.X("month_name:N", sort=MONTHS, title=None, axis=alt.Axis(labelAngle=0)),
             xOffset=alt.XOffset("year:N", sort=[str(y) for y in years]),
-            y=alt.Y("usage:Q", title="Usage"),
+            y=alt.Y("usage:Q", title=USAGE),
             color=alt.Color("year:N", title="Year", sort=[str(y) for y in years],
                             scale=alt.Scale(domain=[str(y) for y in years], range=SERIES[: len(years)]),
                             legend=alt.Legend(orient="top")),
@@ -209,7 +269,7 @@ with tab_periods:
     ).encode(
         x=alt.X("period_start:T", title=None, axis=TIME_AXIS),
         x2="readingDate:T",
-        y=alt.Y("daily_avg:Q", title="Usage per day"),
+        y=alt.Y("daily_avg:Q", title=PER_DAY),
         y2=alt.datum(0),
         tooltip=[alt.Tooltip("period_start:T", title="From", format="%Y-%m-%d"),
                  alt.Tooltip("readingDate:T", title="To (reading date)", format="%Y-%m-%d"),
@@ -262,8 +322,9 @@ with tab_table:
     hist_in_period = {**history, "meterReading": [
         r for r in history.get("meterReading") or []
         if date_from <= pd.Timestamp(r["readingDate"]).date() <= date_to]}
-    write_xlsx(buf, {"Meters": ([meter], METER_COLUMNS),
-                     "Readings": (reading_rows(hist_in_period), READING_COLUMNS)})
+    meter_row = meter.drop(labels=["active"]).to_dict()
+    reading_list = [{**r, "account": meter["account"]} for r in reading_rows(hist_in_period)]
+    write_xlsx(buf, {"Meters": ([meter_row], METER_COLUMNS), "Readings": (reading_list, READING_COLUMNS)})
     st.download_button("Download Excel", buf.getvalue(), icon=":material/download:",
                        file_name=f"veitur_{perm}_{date_from}_{date_to}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
