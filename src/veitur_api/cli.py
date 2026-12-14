@@ -152,14 +152,36 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run_dashboard(port: int) -> int:
+def run_dashboard(port: int, open_browser: bool = True) -> int:
     import subprocess
+    import threading
+    import time
+    import webbrowser
 
     app = Path(__file__).with_name("dashboard.py")
+    url = f"http://localhost:{port}"
+    # headless=true skips Streamlit's first-run email prompt (which blocks or
+    # crashes without a terminal); we open the browser ourselves once it's up.
     cmd = [sys.executable, "-m", "streamlit", "run", str(app),
            "--server.port", str(port), "--server.address", "localhost",
-           "--browser.gatherUsageStats", "false"]
-    return subprocess.call(cmd)
+           "--server.headless", "true", "--browser.gatherUsageStats", "false"]
+
+    def open_when_ready() -> None:
+        for _ in range(60):
+            try:
+                httpx.get(f"{url}/_stcore/health", timeout=1).raise_for_status()
+                webbrowser.open(url)
+                return
+            except httpx.HTTPError:
+                time.sleep(0.5)
+
+    print(f"Starting dashboard at {url} (press Ctrl+C or close this window to stop)")
+    if open_browser:
+        threading.Thread(target=open_when_ready, daemon=True).start()
+    try:
+        return subprocess.call(cmd)
+    except KeyboardInterrupt:
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:
