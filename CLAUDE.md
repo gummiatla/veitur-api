@@ -74,7 +74,13 @@ This file is a handoff from an earlier troubleshooting session. Everything under
   `VEITUR_KEY`, 30 s default timeout, 150 s for usage-series, typed errors.
 - `src/veitur_api/export.py` — flattens responses to rows, strips `customerSSN`, writes
   CSV (default `;` + decimal comma + UTF-8 BOM for Icelandic Excel) and `.xlsx`.
-- `src/veitur_api/cli.py` — `veitur meters | readings | export | usage`.
+- `src/veitur_api/cli.py` — `veitur meters | readings | export | usage | dashboard`.
+- `src/veitur_api/analysis.py` — pandas: readings → daily usage (each reading spread over
+  the `readingDays` days before `readingDate`) → monthly totals / period stats.
+- `src/veitur_api/dashboard.py` — Streamlit 1.68 + Altair. Falls back to `demo.py`
+  (made-up data, same shape as the API) when no key. Gotchas: Streamlit's CSP-safe
+  Vega renderer breaks on `selection_point(nearest=True)`; theme colors must go in
+  `[theme.light]`/`[theme.dark]` in `.streamlit/config.toml`, not `[theme]`.
 - `tests/` — pytest with `httpx.MockTransport`; no network. Run `uv run pytest`.
 - Predecessor: a PowerShell 5.1 script `veitur_reading_history.ps1` (not in this repo)
   did the same info → reading-history → CSV flow.
@@ -85,6 +91,7 @@ This file is a handoff from an earlier troubleshooting session. Everything under
 
 ## Decisions made
 - Python + uv; output to CSV/Excel first (no database yet).
+- Dashboard is local-only Streamlit (data has kennitala-linked usage; don't host it).
 
 ## Open questions
 - Which other Veitur APIs to include — need URLs/docs from the user.

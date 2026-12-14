@@ -18,6 +18,28 @@ notepad .env        # paste your API key after VEITUR_KEY=
 
 Create the API key in Veitur's self-service portal. Paste only the key itself; the program adds the `bearer ` prefix.
 
+## Dashboard
+
+Double-click **`Run Dashboard.cmd`**, or run:
+
+```powershell
+uv run veitur dashboard
+```
+
+The dashboard opens at http://localhost:8501 and runs only on your computer.
+
+- Choose a meter and a period (12 months, 2 or 3 years, or a custom range).
+- The figures at the top show usage in the period, the average per day compared with the same period a year earlier, the latest reading, and the number of readings and meter swaps.
+- Tabs:
+  - **Monthly**: estimated usage per calendar month.
+  - **Year vs year**: the same months compared across years.
+  - **Reading periods**: average per day for each reading period.
+  - **Meter reading**: the counter value, with meter swaps marked.
+  - **Table**: all readings, with an Excel download.
+- Without an API key it shows made-up **demo data**, so you can try it straight away.
+
+Monthly figures are estimates. Veitur reads meters at irregular intervals, so each reading's usage is spread evenly over the days it covers. Pale bars mark months where only part of the days have data.
+
 ## Usage
 
 ```powershell

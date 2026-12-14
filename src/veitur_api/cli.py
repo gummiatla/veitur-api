@@ -146,12 +146,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to", dest="date_to", type=_parse_date, default=today)
     p.set_defaults(func=cmd_usage)
 
+    p = sub.add_parser("dashboard", help="open the dashboard in your browser")
+    p.add_argument("--port", type=int, default=8501)
+
     return parser
+
+
+def run_dashboard(port: int) -> int:
+    import subprocess
+
+    app = Path(__file__).with_name("dashboard.py")
+    cmd = [sys.executable, "-m", "streamlit", "run", str(app),
+           "--server.port", str(port), "--server.address", "localhost",
+           "--browser.gatherUsageStats", "false"]
+    return subprocess.call(cmd)
 
 
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = build_parser().parse_args(argv)
+    if args.command == "dashboard":
+        return run_dashboard(args.port)
     if args.date_from > args.date_to:
         print("--from must be on or before --to", file=sys.stderr)
         return 2

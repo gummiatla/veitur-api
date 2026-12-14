@@ -1,0 +1,16 @@
+# Colors go in [theme.light] / [theme.dark], never plain [theme]: that would pin
+# one theme and stop the dashboard following the system's light/dark setting.
+# backgroundColor must match SURFACE in dashboard.py (used for gaps between bars).
+[theme.light]
+primaryColor = "#257de0"
+backgroundColor = "#ffffff"
+
+[theme.dark]
+primaryColor = "#338ced"
+backgroundColor = "#191919"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
